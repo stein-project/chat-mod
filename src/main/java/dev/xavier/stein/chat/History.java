@@ -17,6 +17,7 @@ import dev.xavier.stein.loader.api.Chat;
 import dev.xavier.stein.loader.api.Lang;
 import dev.xavier.stein.loader.api.Log;
 import dev.xavier.stein.loader.api.Tasks;
+import dev.xavier.stein.loader.api.helpers.ChatText;
 
 import java.io.File;
 import java.io.IOException;
@@ -104,7 +105,7 @@ final class History {
         entries.clear();
         Chat.clear();
         for (Saved s : load(file(newKey), c.historyLimit)) {
-            Object message = Chat.fromJson(s.json);
+            Object message = ChatText.fromJson(s.json);
             if (message != null) {
                 Chat.addOld(message, s.time);
                 entries.add(new Saved(message, s.json, s.time));
@@ -113,9 +114,9 @@ final class History {
         if (c.sessionDivider) {
             long now = System.currentTimeMillis();
             Object divider =
-                    Chat.text("§8§m          §r §7" + Stamps.date(now) + " §8§m          ");
+                    ChatText.text("§8§m          §r §7" + Stamps.date(now) + " §8§m          ");
             Chat.addOld(divider, now);
-            entries.add(new Saved(divider, Chat.toJson(divider), now));
+            entries.add(new Saved(divider, ChatText.toJson(divider), now));
             dirty = true;
         }
         savedAt = System.currentTimeMillis();
@@ -134,7 +135,7 @@ final class History {
                 }
             }
         }
-        entries.add(new Saved(message, Chat.toJson(message), time));
+        entries.add(new Saved(message, ChatText.toJson(message), time));
         while (entries.size() > limit) {
             entries.remove(0);
         }

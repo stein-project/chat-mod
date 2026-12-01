@@ -13,6 +13,7 @@ import dev.xavier.stein.loader.api.Keys;
 import dev.xavier.stein.loader.api.Lang;
 import dev.xavier.stein.loader.api.Render;
 import dev.xavier.stein.loader.api.Screens;
+import dev.xavier.stein.loader.api.helpers.ChatText;
 
 import net.minecraft.client.gui.GuiScreen;
 
@@ -104,8 +105,8 @@ final class ChatOverlay {
         if (text == null) {
             return "";
         }
-        String value = Chat.clickValue(text);
-        return switch (Chat.clickAction(text)) {
+        String value = ChatText.clickValue(text);
+        return switch (ChatText.clickAction(text)) {
             case "run_command" -> Lang.tr("steinchat.hint.run", value);
             case "suggest_command" -> Lang.tr("steinchat.hint.suggest", value);
             case "open_url" -> Lang.tr("steinchat.hint.url", value);
@@ -197,12 +198,17 @@ final class ChatOverlay {
         }
         applied = q;
         Chat.setFilter(
-                q.isEmpty() ? null : m -> Chat.plain(m).toLowerCase(Locale.ROOT).contains(q));
+                q.isEmpty() ? null : m -> ChatText.plain(m).toLowerCase(Locale.ROOT).contains(q));
     }
 
-    /** A mouse event on the chat screen; true keeps it from the screen. */
-    boolean mouse() {
-        if (Keys.mouseButton() != 0 || !Keys.mousePressed()) {
+    /**
+     * A mouse event on the chat screen; true keeps it from the screen.
+     *
+     * @param button the event's button (-1 for a move or the wheel)
+     * @param down whether the button went down
+     */
+    boolean mouse(int button, boolean down) {
+        if (button != 0 || !down) {
             return false;
         }
         ChatConfig c = mod.config();
@@ -220,7 +226,7 @@ final class ChatOverlay {
         if (c.copyButton) {
             Object message = Chat.hoveredMessage();
             if (message != null && overCopy(Chat.rowWidth())) {
-                GuiScreen.setClipboardString(Chat.plain(message));
+                GuiScreen.setClipboardString(ChatText.plain(message));
                 Chat.actionBar(Lang.tr("steinchat.copied"));
                 return true;
             }

@@ -15,22 +15,37 @@ import dev.xavier.stein.loader.api.Game;
 import dev.xavier.stein.loader.api.Keys;
 import dev.xavier.stein.loader.api.ModConfig;
 import dev.xavier.stein.loader.api.ModContext;
-import dev.xavier.stein.loader.api.Option;
 import dev.xavier.stein.loader.api.Page;
 import dev.xavier.stein.loader.api.Screens;
 import dev.xavier.stein.loader.api.Server;
 import dev.xavier.stein.loader.api.SteinMod;
+import dev.xavier.stein.loader.api.event.ChatClick;
+import dev.xavier.stein.loader.api.event.ChatLineAdded;
+import dev.xavier.stein.loader.api.event.ChatRowDraw;
+import dev.xavier.stein.loader.api.event.ChatSend;
+import dev.xavier.stein.loader.api.event.ClientTick;
+import dev.xavier.stein.loader.api.event.Events;
+import dev.xavier.stein.loader.api.event.GameStarted;
+import dev.xavier.stein.loader.api.event.GameStopping;
+import dev.xavier.stein.loader.api.event.ScreenDraw;
+import dev.xavier.stein.loader.api.event.ScreenKey;
+import dev.xavier.stein.loader.api.event.ScreenMouse;
+import dev.xavier.stein.loader.api.event.ServerJoined;
+import dev.xavier.stein.loader.api.event.ServerLeft;
+import dev.xavier.stein.loader.api.helpers.ChatText;
+import dev.xavier.stein.loader.api.helpers.Colors;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.server.integrated.IntegratedServer;
+import net.minecraft.util.IChatComponent;
 
 /**
  * Chat: repeated messages stacked, the chat of each server kept across sessions, timestamps, safe
  * clicks, Shift+Enter, copy and search in the open chat, a key to peek at the chat, and mentions.
  *
- * <p>Every message passes through {@link #onChatLine} once, in this order: stacking (on the text as
- * it came), the timestamp, the mention highlight, then the history records what entered. Nothing
- * here sends the chat anywhere: the history is a file on the player's machine.
+ * <p>Every message passes through {@link #line} once, in this order: stacking (on the text as it
+ * came), the timestamp, the mention highlight, then the history records what entered. Nothing here
+ * sends the chat anywhere: the history is a file on the player's machine.
  */
 public final class SteinChat implements SteinMod {
 
@@ -69,20 +84,71 @@ public final class SteinChat implements SteinMod {
         return mentions;
     }
 
-    @Override
-    public void afterStartGame() {
+    public SteinChat() {
+        // The rest starts with the game: the options and keys need it, and listeners registered
+        // from a listener of the mod count for the mod (profiler, server turning it off).
+        Events.on(GameStarted.class, e -> start());
+    }
+
+    private void start() {
         config = ctx.config(ChatConfig.class);
         config().normalize();
         peekKey = Keys.bind("key.steinchat.peek", Keys.KEY_NONE, CATEGORY);
         history = new History(ctx.folder(), ctx.log());
         Chat.setLimit(config().historyLimit);
+
+        Events.on(ClientTick.End.class, e -> tick());
+        Events.on(ServerJoined.class, e -> joined());
+        Events.on(
+                ChatLineAdded.class,
+                e -> {
+                    if (e.id() == 0) { // a message replaced in place (a status line) is left alone
+                        e.message((IChatComponent) line(e.message()));
+                    }
+                });
+        Events.on(ChatRowDraw.class, e -> overlay.row(e.message(), e.x(), e.y(), e.width()));
+        Events.on(
+                ScreenDraw.Post.class,
+                e -> {
+                    if (Screens.kind(e.screen()) == Screens.Kind.CHAT) {
+                        overlay.afterDraw(e.screen(), e.mouseX(), e.mouseY());
+                    }
+                });
+        Events.on(
+                ScreenKey.Pre.class,
+                e -> {
+                    if (Screens.kind(e.screen()) == Screens.Kind.CHAT
+                            && overlay.key(e.character(), e.key())) {
+                        e.cancel();
+                    }
+                });
+        Events.on(
+                ScreenMouse.Pre.class,
+                e -> {
+                    if (Screens.kind(e.screen()) == Screens.Kind.CHAT
+                            && overlay.mouse(e.button(), e.down())) {
+                        e.cancel();
+                    }
+                });
+        Events.on(
+                ChatClick.class,
+                e -> {
+                    if (click(e.screen(), e.component())) {
+                        e.cancel();
+                    }
+                });
+        Events.on(ChatSend.class, e -> mentions.sent(e.message()));
+        Events.on(
+                ServerLeft.class,
+                e -> {
+                    if (e.reason() != null) { // the disconnect screen; leaving the world: tick()
+                        history.leave();
+                    }
+                });
+        Events.on(GameStopping.class, e -> history.save(true));
     }
 
-    @Override
-    public void onTickEnd() {
-        if (config == null) {
-            return;
-        }
+    private void tick() {
         boolean inWorld = Entities.self() != null;
         boolean peek = inWorld && !Screens.isOpen() && peekKey.isDown();
         if (peek != peeking) {
@@ -101,11 +167,7 @@ public final class SteinChat implements SteinMod {
         history.tick();
     }
 
-    @Override
-    public void onJoinGame() {
-        if (config == null) {
-            return;
-        }
+    private void joined() {
         stacker.reset();
         if (config().history) {
             history.join(History.key(Account.name(), place()), config());
@@ -122,24 +184,21 @@ public final class SteinChat implements SteinMod {
         return local == null ? "local" : "world-" + local.getFolderName();
     }
 
-    @Override
-    public Object onChatLine(Object message, int id) {
-        if (config == null || id != 0) {
-            return message; // a message replaced in place (a server's status line) is left alone
-        }
+    /** A new message entering the chat: what the chat shows instead. */
+    private Object line(Object message) {
         ChatConfig c = config();
         long now = System.currentTimeMillis();
-        String key = Chat.formatted(message);
+        String key = ChatText.formatted(message);
         Object out = message;
         int count = c.stack ? stacker.arrive(key, now, c) : 1;
         if (count > 1) {
-            out = Chat.append(out, Stacker.countText(count, c.stackStyle));
+            out = ChatText.append(out, Stacker.countText(count, c.stackStyle));
         }
         if (c.timestamps && c.stampMode == ChatConfig.STAMP_ALWAYS) {
-            out = Chat.append(Stamps.prefix(now, c), out);
+            out = ChatText.append(Stamps.prefix(now, c), out);
         }
-        if (c.mentions && mentions.matches(Chat.plain(message), Account.name(), c)) {
-            Chat.setHighlight(out, 0x60000000 | (Option.rgb(c.mentionColor) & 0xFFFFFF));
+        if (c.mentions && mentions.matches(ChatText.plain(message), Account.name(), c)) {
+            Chat.setHighlight(out, 0x60000000 | (Colors.rgb(c.mentionColor) & 0xFFFFFF));
             if (c.mentionSound && count == 1) {
                 Game.playSound(MENTION_SOUND, MENTION_PITCH);
             }
@@ -153,60 +212,16 @@ public final class SteinChat implements SteinMod {
         return out;
     }
 
-    @Override
-    public void onChatRowDrawn(Object message, int x, int y, int width, int alpha) {
-        if (config != null) {
-            overlay.row(message, x, y, width);
-        }
-    }
-
-    @Override
-    public void afterDrawScreen(Object screen, int mouseX, int mouseY, float partialTicks) {
-        if (config != null && Screens.kind(screen) == Screens.Kind.CHAT) {
-            overlay.afterDraw(screen, mouseX, mouseY);
-        }
-    }
-
-    @Override
-    public boolean onGuiKey(Object screen, char c, int key) {
-        return config != null && Screens.kind(screen) == Screens.Kind.CHAT && overlay.key(c, key);
-    }
-
-    @Override
-    public boolean onGuiMouseInput(Object screen) {
-        return config != null && Screens.kind(screen) == Screens.Kind.CHAT && overlay.mouse();
-    }
-
-    @Override
-    public boolean onChatClick(Object screen, Object component) {
-        if (config == null || !config().safeClicks || Keys.isShiftDown()) {
+    /** A click on a chat text; true when the mod asks first (the game does nothing yet). */
+    private boolean click(Object screen, Object component) {
+        if (!config().safeClicks || Keys.isShiftDown()) {
             return false; // Shift+click puts the text's insertion in the field, as in the game
         }
-        if (!"run_command".equals(Chat.clickAction(component))) {
+        if (!"run_command".equals(ChatText.clickAction(component))) {
             return false; // links already ask (the game's prompt), suggestions only fill the field
         }
-        Screens.open(new ConfirmScreen(screen, component, Chat.clickValue(component)));
+        Screens.open(new ConfirmScreen(screen, component, ChatText.clickValue(component)));
         return true;
-    }
-
-    @Override
-    public String onSendChat(String message) {
-        mentions.sent(message);
-        return message;
-    }
-
-    @Override
-    public void onDisconnected(String address, String reason) {
-        if (history != null) {
-            history.leave();
-        }
-    }
-
-    @Override
-    public void onShutdown() {
-        if (history != null) {
-            history.save(true);
-        }
     }
 
     @Override
