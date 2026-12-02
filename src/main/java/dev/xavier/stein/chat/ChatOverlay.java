@@ -15,15 +15,14 @@ import dev.xavier.stein.loader.api.Render;
 import dev.xavier.stein.loader.api.Screens;
 import dev.xavier.stein.loader.api.helpers.ChatText;
 
-import net.minecraft.client.gui.GuiScreen;
-
 import java.util.Locale;
 
 /**
  * What Chat adds to the open chat: the search field (and Ctrl+F), the copy button and the time next
- * to the message under the mouse, the line saying what a click on a text does, and Shift+Enter.
+ * to the message under the mouse, the line saying what a click on a text does, the right-click menu
+ * (copy, not a mention) and Shift+Enter.
  *
- * <p>The search filters the chat itself ({@link Chat#setFilter}) by the messages' plain text,
+ * <p>The search filters the chat itself ({@link SteinChat#filter}) by the messages' plain text,
  * ignoring case; it ends when the chat closes.
  */
 final class ChatOverlay {
@@ -37,10 +36,20 @@ final class ChatOverlay {
     private static final int KEY_BACK = 14;
     private static final int KEY_NUMPAD_ENTER = 156;
 
-    /** The copy button's size and gap after the row's box, in chat units. */
+    /** The copy button's size, in chat units. */
     private static final int ICON = 8;
 
-    private static final int ICON_GAP = 2;
+    /** Room between the chat's box and the first thing after it (copy button or time). */
+    private static final int ICON_GAP = 4;
+
+    /** Room between the copy button and the time, and around the time inside its background. */
+    private static final int PAD = 2;
+
+    /** The right-click menu's rows. */
+    private static final int MENU_ROW = 12;
+
+    private static final int MENU_COPY = 0;
+    private static final int MENU_NOT_MENTION = 1;
 
     private final SteinChat mod;
 
@@ -56,6 +65,15 @@ final class ChatOverlay {
     private int mouseY;
     private int width;
     private int height;
+
+    /** The right-click menu: the message it is for (null: closed), where, and its items. */
+    private Object menuFor;
+
+    private int menuX;
+    private int menuY;
+    private int menuW;
+    private final int[] menuItems = new int[2];
+    private int menuCount;
 
     ChatOverlay(SteinChat mod) {
         this.mod = mod;
@@ -76,7 +94,7 @@ final class ChatOverlay {
         if (c.search) {
             drawField(width - FIELD_W - 2, y);
         }
-        if (c.clickHint || c.safeClicks) {
+        if (c.clickHint) { // safe clicks only asks before running; it never shows this line
             String hint = hint(Chat.hoveredText());
             if (!hint.isEmpty()) {
                 int max = width - (c.search ? FIELD_W + 10 : 6);
@@ -84,6 +102,9 @@ final class ChatOverlay {
                 Render.rect(2, y, Render.textWidth(hint) + 4, FIELD_H, 0xA0000000);
                 Render.text(hint, 4, y + 2, 0xFFFFFFFF, true);
             }
+        }
+        if (menuFor != null) {
+            drawMenu();
         }
     }
 
@@ -126,6 +147,7 @@ final class ChatOverlay {
         }
         drawnFor = message;
         ChatConfig c = mod.config();
+        // past the chat's box (never over the text, however long the row), with room from it
         int at = x + rowWidth + ICON_GAP;
         if (c.copyButton) {
             boolean over = overCopy(rowWidth);
@@ -133,19 +155,85 @@ final class ChatOverlay {
             Render.rect(at - 1, y - 1, ICON + 2, ICON + 1, 0x90000000);
             Render.rectOutline(at + 2, y, ICON - 3, ICON - 3, 1, color);
             Render.rectOutline(at, y + 2, ICON - 3, ICON - 3, 1, color);
-            at += ICON + ICON_GAP + 1;
+            at += ICON + 1 + PAD;
         }
         if (hoverStamps(c)) {
             long time = Chat.messageTime(message);
             if (time > 0) {
-                Render.text("§7" + Stamps.time(time, c), at, y, 0xFFFFFFFF, true);
+                String text = Stamps.time(time, c);
+                Render.rect(at - 1, y - 1, Render.textWidth(text) + 2 * PAD, ICON + 1, 0x90000000);
+                Render.text("§7" + text, at - 1 + PAD, y, 0xFFFFFFFF, true);
             }
         }
     }
 
     private static boolean overCopy(int rowWidth) {
         int col = Chat.hoveredColumn();
-        return col >= rowWidth && col <= rowWidth + ICON_GAP + ICON + 2;
+        return col >= rowWidth + ICON_GAP - 1 && col <= rowWidth + ICON_GAP + ICON + 1;
+    }
+
+    // ---- the right-click menu ----
+
+    private void openMenu(Object message, boolean copy, boolean notMention) {
+        menuCount = 0;
+        if (copy) {
+            menuItems[menuCount++] = MENU_COPY;
+        }
+        if (notMention) {
+            menuItems[menuCount++] = MENU_NOT_MENTION;
+        }
+        menuW = 0;
+        for (int i = 0; i < menuCount; i++) {
+            menuW = Math.max(menuW, Render.textWidth(itemText(menuItems[i])) + 10);
+        }
+        menuFor = message;
+        menuX = Math.max(0, Math.min(mouseX, width - menuW - 1));
+        menuY = Math.max(0, Math.min(mouseY, height - menuCount * MENU_ROW - 1));
+    }
+
+    private static String itemText(int item) {
+        return Lang.tr(item == MENU_COPY ? "steinchat.menu.copy" : "steinchat.menu.notMention");
+    }
+
+    private void drawMenu() {
+        int h = menuCount * MENU_ROW;
+        Render.rect(menuX, menuY, menuW, h + 2, 0xE0101018);
+        Render.rectOutline(menuX, menuY, menuW, h + 2, 1, 0x60FFFFFF);
+        int over = menuItemAt(mouseX, mouseY);
+        for (int i = 0; i < menuCount; i++) {
+            int y = menuY + 1 + i * MENU_ROW;
+            if (i == over) {
+                Render.rect(menuX + 1, y, menuW - 2, MENU_ROW, 0x40FFFFFF);
+            }
+            Render.text(itemText(menuItems[i]), menuX + 5, y + 2, 0xFFFFFFFF, true);
+        }
+    }
+
+    /** The menu row under this point, or -1. */
+    private int menuItemAt(int x, int y) {
+        if (x < menuX || x >= menuX + menuW || y < menuY + 1) {
+            return -1;
+        }
+        int i = (y - menuY - 1) / MENU_ROW;
+        return i < menuCount ? i : -1;
+    }
+
+    /** A click while the menu is open: true when it was on the menu (the chat does not get it). */
+    private boolean menuClick(int button) {
+        int i = menuItemAt(mouseX, mouseY);
+        Object message = menuFor;
+        menuFor = null;
+        if (i < 0) {
+            return false;
+        }
+        if (button == 0) {
+            if (menuItems[i] == MENU_COPY) {
+                mod.copy(message);
+            } else if (message instanceof Line line) {
+                mod.notMention(line);
+            }
+        }
+        return true;
     }
 
     // ---- input ----
@@ -197,8 +285,12 @@ final class ChatOverlay {
             return;
         }
         applied = q;
-        Chat.setFilter(
-                q.isEmpty() ? null : m -> ChatText.plain(m).toLowerCase(Locale.ROOT).contains(q));
+        mod.filter();
+    }
+
+    /** The search, in lower case; "" for none. */
+    String query() {
+        return applied;
     }
 
     /**
@@ -208,10 +300,25 @@ final class ChatOverlay {
      * @param down whether the button went down
      */
     boolean mouse(int button, boolean down) {
-        if (button != 0 || !down) {
+        if (!down || button < 0) {
             return false;
         }
+        if (menuFor != null) {
+            return menuClick(button);
+        }
         ChatConfig c = mod.config();
+        if (button == 1) {
+            Object message = Chat.hoveredMessage();
+            boolean mention = message instanceof Line l && l.mention;
+            if (message != null && (c.rightClickMenu || mention)) {
+                openMenu(message, c.rightClickMenu, mention);
+                return true;
+            }
+            return false;
+        }
+        if (button != 0) {
+            return false;
+        }
         if (c.search) {
             int x = width - FIELD_W - 2;
             int y = height - ROW_ABOVE_INPUT;
@@ -226,8 +333,7 @@ final class ChatOverlay {
         if (c.copyButton) {
             Object message = Chat.hoveredMessage();
             if (message != null && overCopy(Chat.rowWidth())) {
-                GuiScreen.setClipboardString(ChatText.plain(message));
-                Chat.actionBar(Lang.tr("steinchat.copied"));
+                mod.copy(message);
                 return true;
             }
         }
@@ -240,6 +346,7 @@ final class ChatOverlay {
         query.setLength(0);
         applyFilter();
         hovered = null;
+        menuFor = null;
     }
 
     /** Is a search filtering the chat? */

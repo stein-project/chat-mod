@@ -27,6 +27,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Function;
 
 /**
  * The chat of each server, saved per account in {@code config/steinchat/history/<account>@<server>
@@ -96,7 +97,7 @@ final class History {
      * The player joined: the chat now holds this server's history. Joining the same server again
      * without leaving the world (a proxy moving the player) keeps the chat as it is.
      */
-    void join(String newKey, ChatConfig c) {
+    void join(String newKey, ChatConfig c, Function<Object, Object> shown) {
         if (newKey.equals(key)) {
             return;
         }
@@ -105,8 +106,9 @@ final class History {
         entries.clear();
         Chat.clear();
         for (Saved s : load(file(newKey), c.historyLimit)) {
-            Object message = ChatText.fromJson(s.json);
-            if (message != null) {
+            Object saved = ChatText.fromJson(s.json);
+            if (saved != null) {
+                Object message = shown.apply(saved);
                 Chat.addOld(message, s.time);
                 entries.add(new Saved(message, s.json, s.time));
             }
@@ -122,8 +124,14 @@ final class History {
         savedAt = System.currentTimeMillis();
     }
 
-    /** A message entered the chat; {@code removed} is the older copy it stacked over, or null. */
-    void record(Object message, long time, Object removed, int limit) {
+    /**
+     * A message entered the chat.
+     *
+     * @param message the message as the chat holds it
+     * @param saved what goes into the file (the message with its symbols)
+     * @param removed the older copy it stacked over, or null
+     */
+    void record(Object message, Object saved, long time, Object removed, int limit) {
         if (key == null) {
             return;
         }
@@ -135,7 +143,7 @@ final class History {
                 }
             }
         }
-        entries.add(new Saved(message, ChatText.toJson(message), time));
+        entries.add(new Saved(message, ChatText.toJson(saved), time));
         while (entries.size() > limit) {
             entries.remove(0);
         }
