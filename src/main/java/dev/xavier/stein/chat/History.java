@@ -27,7 +27,6 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.Function;
 
 /**
  * The chat of each server, saved per account in {@code config/steinchat/history/<account>@<server>
@@ -42,16 +41,46 @@ final class History {
 
     private static final long SAVE_EVERY_MILLIS = 30_000;
 
-    /** A message as saved: the game's JSON and when it arrived. */
+    /** How a message is shown again: as {@link SteinChat} would show it arriving. */
+    interface Restorer {
+        /**
+         * @param original the message as it came (symbols kept)
+         * @param count its repeat count (1: none)
+         * @param fromServer no player wrote it
+         * @param legacy saved by an older version: the message as it was shown (time, count)
+         */
+        Object restore(Object original, long time, int count, boolean fromServer, boolean legacy);
+    }
+
+    /**
+     * A message as saved: the game's JSON of the message as it came, when it arrived, its count and
+     * whether no player wrote it. Files of older versions held the message as shown ({@code
+     * legacy}).
+     */
     private static final class Saved {
         final Object message;
         final String json;
         final long time;
+        final int count;
+        final boolean fromServer;
+        final boolean divider;
+        final boolean legacy;
 
-        Saved(Object message, String json, long time) {
+        Saved(
+                Object message,
+                String json,
+                long time,
+                int count,
+                boolean fromServer,
+                boolean divider,
+                boolean legacy) {
             this.message = message;
             this.json = json;
             this.time = time;
+            this.count = count;
+            this.fromServer = fromServer;
+            this.divider = divider;
+            this.legacy = legacy;
         }
     }
 
@@ -97,7 +126,7 @@ final class History {
      * The player joined: the chat now holds this server's history. Joining the same server again
      * without leaving the world (a proxy moving the player) keeps the chat as it is.
      */
-    void join(String newKey, ChatConfig c, Function<Object, Object> shown) {
+    void join(String newKey, ChatConfig c, Restorer shown) {
         if (newKey.equals(key)) {
             return;
         }
@@ -108,9 +137,20 @@ final class History {
         for (Saved s : load(file(newKey), c.historyLimit)) {
             Object saved = ChatText.fromJson(s.json);
             if (saved != null) {
-                Object message = shown.apply(saved);
+                Object message =
+                        s.divider
+                                ? saved
+                                : shown.restore(saved, s.time, s.count, s.fromServer, s.legacy);
                 Chat.addOld(message, s.time);
-                entries.add(new Saved(message, s.json, s.time));
+                entries.add(
+                        new Saved(
+                                message,
+                                s.json,
+                                s.time,
+                                s.count,
+                                s.fromServer,
+                                s.divider,
+                                s.legacy));
             }
         }
         if (c.sessionDivider) {
@@ -118,7 +158,7 @@ final class History {
             Object divider =
                     ChatText.text("§8§m          §r §7" + Stamps.date(now) + " §8§m          ");
             Chat.addOld(divider, now);
-            entries.add(new Saved(divider, ChatText.toJson(divider), now));
+            entries.add(new Saved(divider, ChatText.toJson(divider), now, 1, false, true, false));
             dirty = true;
         }
         savedAt = System.currentTimeMillis();
@@ -128,10 +168,19 @@ final class History {
      * A message entered the chat.
      *
      * @param message the message as the chat holds it
-     * @param saved what goes into the file (the message with its symbols)
+     * @param original what goes into the file: the message as it came (with its symbols)
+     * @param count its repeat count (1: none)
+     * @param fromServer no player wrote it
      * @param removed the older copy it stacked over, or null
      */
-    void record(Object message, Object saved, long time, Object removed, int limit) {
+    void record(
+            Object message,
+            Object original,
+            long time,
+            int count,
+            boolean fromServer,
+            Object removed,
+            int limit) {
         if (key == null) {
             return;
         }
@@ -143,7 +192,9 @@ final class History {
                 }
             }
         }
-        entries.add(new Saved(message, ChatText.toJson(saved), time));
+        entries.add(
+                new Saved(
+                        message, ChatText.toJson(original), time, count, fromServer, false, false));
         while (entries.size() > limit) {
             entries.remove(0);
         }
@@ -176,6 +227,18 @@ final class History {
             JsonObject o = new JsonObject();
             o.addProperty("t", s.time);
             o.addProperty("c", s.json);
+            if (!s.legacy) {
+                o.addProperty("v", 2);
+                if (s.count > 1) {
+                    o.addProperty("n", s.count);
+                }
+                if (s.fromServer) {
+                    o.addProperty("f", 1);
+                }
+                if (s.divider) {
+                    o.addProperty("d", 1);
+                }
+            }
             array.add(o);
         }
         String text = array.toString();
@@ -219,7 +282,16 @@ final class History {
                 JsonElement e = array.get(i);
                 if (e.isJsonObject()) {
                     JsonObject o = e.getAsJsonObject();
-                    out.add(new Saved(null, o.get("c").getAsString(), o.get("t").getAsLong()));
+                    boolean legacy = !o.has("v");
+                    out.add(
+                            new Saved(
+                                    null,
+                                    o.get("c").getAsString(),
+                                    o.get("t").getAsLong(),
+                                    o.has("n") ? o.get("n").getAsInt() : 1,
+                                    o.has("f"),
+                                    o.has("d"),
+                                    legacy));
                 }
             }
         } catch (IOException | RuntimeException e) {

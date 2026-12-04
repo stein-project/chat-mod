@@ -64,8 +64,10 @@ public final class CountWrap {
                 index++;
             }
         }
-        if (breakPart < 0) {
-            return null; // one long word: nothing to take down with the count
+        if (breakPart < 0 || endsWithBreak(out)) {
+            // one long word: nothing to take down with the count; or the message ends with a line
+            // break of its own, so the count's row is there anyway and a break adds one more
+            return null;
         }
         IChatComponent piece = out.getSiblings().get(breakPart);
         String text = piece.getUnformattedTextForChat();
@@ -78,6 +80,26 @@ public final class CountWrap {
         count.setChatStyle(line.count.getChatStyle().createDeepCopy());
         out.appendSibling(count);
         return out;
+    }
+
+    /** Does the text end with a line break (spaces after it aside)? */
+    private static boolean endsWithBreak(IChatComponent flat) {
+        List<IChatComponent> parts = flat.getSiblings();
+        for (int p = parts.size() - 1; p >= 0; p--) {
+            String text = parts.get(p).getUnformattedTextForChat();
+            for (int i = text.length() - 1; i >= 0; i--) {
+                char ch = text.charAt(i);
+                if (ch == '\n') {
+                    return true;
+                }
+                if (i > 0 && text.charAt(i - 1) == '§') {
+                    i--; // a color code
+                } else if (ch != ' ') {
+                    return false;
+                }
+            }
+        }
+        return false;
     }
 
     /** The last space followed by a word in the text, or -1. */

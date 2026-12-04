@@ -16,10 +16,12 @@ import net.minecraft.util.IChatComponent;
  * message, keeping its colors, clicks and hovers. Only what is shown changes: copying and the saved
  * history keep the original.
  *
- * <p>What stays: letters and numbers of any language (accents included), the keyboard's own
- * punctuation (ASCII: brackets, dots, dashes, question marks) and spaces. Everything else is a
- * symbol. A symbol between two words becomes a space, so words never glue together, and repeated
- * spaces become one; spaces at the ends go away. A message that would come out empty is kept.
+ * <p>What stays: letters and numbers of any language (accents included), punctuation (the
+ * keyboard's, the Latin languages' own such as {@code ¿ ¡ « » º ª °}, quotes, dashes), currency
+ * signs and spaces. Everything else is a symbol. A symbol between two words becomes a space, so
+ * words never glue together, and repeated spaces become one; spaces at the ends go away. A space
+ * left before closing punctuation by a removed symbol goes too ("Bob ⚔: hi" becomes "Bob: hi"),
+ * while the message's own ("hi :)") stays. A message that would come out empty is kept.
  */
 final class Symbols {
 
@@ -29,6 +31,9 @@ final class Symbols {
     private boolean any;
 
     private boolean gap;
+
+    /** A symbol was removed in the pending gap. */
+    private boolean symbolGap;
 
     private Symbols() {}
 
@@ -43,11 +48,25 @@ final class Symbols {
         if (cp > ' ' && cp < 0x7F) {
             return true; // the keyboard's letters, digits and punctuation
         }
-        if (Character.isLetterOrDigit(cp)) {
-            return true;
+        if (cp >= 0xA1 && cp <= 0xBF || Character.isLetterOrDigit(cp)) {
+            return true; // Latin-1 punctuation and signs: ¡ ¿ « » ° º ª £ ...
         }
-        int type = Character.getType(cp);
-        return type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK;
+        return switch (Character.getType(cp)) {
+            case Character.NON_SPACING_MARK,
+                    Character.COMBINING_SPACING_MARK,
+                    Character.CURRENCY_SYMBOL,
+                    Character.DASH_PUNCTUATION,
+                    Character.INITIAL_QUOTE_PUNCTUATION,
+                    Character.FINAL_QUOTE_PUNCTUATION ->
+                    true;
+            // brackets and the rest of the punctuation of the alphabets, not the decorative
+            // punctuation blocks servers use as icons (bullets, reference marks)
+            case Character.START_PUNCTUATION,
+                    Character.END_PUNCTUATION,
+                    Character.OTHER_PUNCTUATION ->
+                    cp < 0x2000 || cp == 0x2026 || cp >= 0x3000 && cp < 0x3040;
+            default -> false;
+        };
     }
 
     /**
@@ -82,14 +101,16 @@ final class Symbols {
             int cp = text.codePointAt(i);
             i += Character.charCount(cp);
             if (kept(cp)) {
-                if (gap && any && !closing(cp)) {
+                if (gap && any && !(symbolGap && closing(cp))) {
                     out.append(' '); // "Bob ⚔: hi" -> "Bob: hi", not "Bob : hi"
                 }
                 out.appendCodePoint(cp);
                 any = true;
                 gap = false;
+                symbolGap = false;
             } else {
                 gap = true;
+                symbolGap |= !Character.isWhitespace(cp);
             }
         }
         return out.toString();

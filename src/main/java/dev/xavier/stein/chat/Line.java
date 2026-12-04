@@ -31,6 +31,15 @@ final class Line extends ChatComponentText {
     /** It came from the server and no player wrote it (the filter may hide it). */
     boolean fromServer;
 
+    /**
+     * It came from the server and who wrote it was not worked out yet (with mentions, hiding and
+     * the history off, that waits until the filter asks).
+     */
+    boolean unsorted;
+
+    /** Its shape for "not a mention" ({@link Mentions#shape}), worked out when it arrived. */
+    String shape;
+
     Line(IChatComponent original) {
         super("");
         this.original = original;

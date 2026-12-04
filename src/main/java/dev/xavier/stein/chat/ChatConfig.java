@@ -9,7 +9,7 @@
 package dev.xavier.stein.chat;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -133,9 +133,10 @@ final class ChatConfig {
 
     /**
      * Lines the player said are not mentions, per server (its address, or "world-" and the world's
-     * folder): the line's shape, with names as {@code *} and numbers as {@code #}.
+     * folder): the line's shape, with names as {@code *} and numbers as {@code #}. In the order
+     * they were last learned from; only the last {@link Mentions#SERVERS} are kept.
      */
-    Map<String, List<String>> notMentions = new HashMap<>();
+    Map<String, List<String>> notMentions = new LinkedHashMap<>();
 
     /** More words (or patterns, with {@link #mentionRegex}) that count as a mention. */
     List<String> mentionWords = new ArrayList<>();
@@ -161,9 +162,8 @@ final class ChatConfig {
         if (mentionWords == null) {
             mentionWords = new ArrayList<>();
         }
-        if (notMentions == null) {
-            notMentions = new HashMap<>();
-        }
+        notMentions =
+                notMentions == null ? new LinkedHashMap<>() : new LinkedHashMap<>(notMentions);
         notMentions.values().removeIf(l -> l == null);
         if (mentionColor == null || mentionColor.length() != 1) {
             mentionColor = "e";

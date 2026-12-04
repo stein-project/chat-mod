@@ -45,6 +45,12 @@ final class ChatOverlay {
     /** Room between the copy button and the time, and around the time inside its background. */
     private static final int PAD = 2;
 
+    /**
+     * How far right of where the chat last saw the mouse on a message the message stays hovered
+     * (screen pixels): the time drawn after the copy button lies past the chat's own reach.
+     */
+    private static final int HOVER_REACH = 60;
+
     /** The right-click menu's rows. */
     private static final int MENU_ROW = 12;
 
@@ -61,6 +67,12 @@ final class ChatOverlay {
     private Object hovered;
 
     private Object drawnFor;
+
+    /** Where the mouse was when the chat last said which message is under it. */
+    private int hoverX;
+
+    private int hoverY;
+
     private int mouseX;
     private int mouseY;
     private int width;
@@ -75,6 +87,19 @@ final class ChatOverlay {
     private final int[] menuItems = new int[2];
     private int menuCount;
 
+    // what is drawn every frame, made again only when it changes
+    private String placeholderFrom;
+    private String placeholder;
+    private String queryShown = "";
+    private String queryCaret = "_";
+    private Object hintFor;
+    private int hintMax;
+    private String hintShown = "";
+    private Object stampFor;
+    private int stampFormat;
+    private String stampShown;
+    private int stampWidth;
+
     ChatOverlay(SteinChat mod) {
         this.mod = mod;
     }
@@ -88,23 +113,45 @@ final class ChatOverlay {
         mouseY = my;
         width = Screens.width(screen);
         height = Screens.height(screen);
-        hovered = c.copyButton || hoverStamps(c) ? Chat.hoveredMessage() : null;
+        hover(c.copyButton || hoverStamps(c) ? Chat.hoveredMessage() : null);
         drawnFor = null; // this frame's rows were drawn already (the HUD comes first)
         int y = height - ROW_ABOVE_INPUT;
         if (c.search) {
             drawField(width - FIELD_W - 2, y);
         }
         if (c.clickHint) { // safe clicks only asks before running; it never shows this line
-            String hint = hint(Chat.hoveredText());
-            if (!hint.isEmpty()) {
-                int max = width - (c.search ? FIELD_W + 10 : 6);
-                hint = Render.trim(hint, max - 4);
-                Render.rect(2, y, Render.textWidth(hint) + 4, FIELD_H, 0xA0000000);
-                Render.text(hint, 4, y + 2, 0xFFFFFFFF, true);
+            Object text = Chat.hoveredText();
+            int max = width - (c.search ? FIELD_W + 10 : 6);
+            if (text != hintFor || max != hintMax) {
+                hintFor = text;
+                hintMax = max;
+                String hint = hint(text);
+                hintShown = hint.isEmpty() ? hint : Render.trim(hint, max - 4);
+            }
+            if (!hintShown.isEmpty()) {
+                Render.rect(2, y, Render.textWidth(hintShown) + 4, FIELD_H, 0xA0000000);
+                Render.text(hintShown, 4, y + 2, 0xFFFFFFFF, true);
             }
         }
         if (menuFor != null) {
             drawMenu();
+        }
+    }
+
+    /**
+     * The message under the mouse: the chat's answer, or the one before while the mouse only moved
+     * right along its row, onto the time past the chat's reach.
+     */
+    private void hover(Object now) {
+        if (now != null) {
+            hovered = now;
+            hoverX = mouseX;
+            hoverY = mouseY;
+        } else if (hovered != null
+                && (Math.abs(mouseY - hoverY) > 1
+                        || mouseX < hoverX
+                        || mouseX > hoverX + HOVER_REACH)) {
+            hovered = null;
         }
     }
 
@@ -113,12 +160,23 @@ final class ChatOverlay {
         Render.rectOutline(x, y, FIELD_W, FIELD_H, 1, focused ? 0xFFA0A0A0 : 0x60FFFFFF);
         String text;
         if (query.length() == 0 && !focused) {
-            text = "§7" + Lang.tr("steinchat.search.placeholder");
+            String from = Lang.tr("steinchat.search.placeholder");
+            if (!from.equals(placeholderFrom)) {
+                placeholderFrom = from;
+                placeholder = "§7" + from;
+            }
+            text = placeholder;
         } else {
             boolean caret = focused && (System.currentTimeMillis() / 500) % 2 == 0;
-            text = Render.trim(query.toString(), FIELD_W - 10) + (caret ? "_" : "");
+            text = caret ? queryCaret : queryShown;
         }
         Render.text(text, x + 3, y + 2, 0xFFFFFFFF, true);
+    }
+
+    /** The search changed: its text as the field shows it. */
+    private void queryChanged() {
+        queryShown = Render.trim(query.toString(), FIELD_W - 10);
+        queryCaret = queryShown + "_";
     }
 
     /** What a click on the text does, as one line; "" if nothing. */
@@ -158,11 +216,18 @@ final class ChatOverlay {
             at += ICON + 1 + PAD;
         }
         if (hoverStamps(c)) {
-            long time = Chat.messageTime(message);
-            if (time > 0) {
-                String text = Stamps.time(time, c);
-                Render.rect(at - 1, y - 1, Render.textWidth(text) + 2 * PAD, ICON + 1, 0x90000000);
-                Render.text("§7" + text, at - 1 + PAD, y, 0xFFFFFFFF, true);
+            int format = (c.clock24 ? 1 : 0) | (c.stampSeconds ? 2 : 0);
+            if (message != stampFor || format != stampFormat) {
+                stampFor = message;
+                stampFormat = format;
+                long time = Chat.messageTime(message);
+                String text = time > 0 ? Stamps.time(time, c) : null;
+                stampShown = text == null ? null : "§7" + text;
+                stampWidth = text == null ? 0 : Render.textWidth(text);
+            }
+            if (stampShown != null) {
+                Render.rect(at - 1, y - 1, stampWidth + 2 * PAD, ICON + 1, 0x90000000);
+                Render.text(stampShown, at - 1 + PAD, y, 0xFFFFFFFF, true);
             }
         }
     }
@@ -218,13 +283,20 @@ final class ChatOverlay {
         return i < menuCount ? i : -1;
     }
 
-    /** A click while the menu is open: true when it was on the menu (the chat does not get it). */
+    /**
+     * A click while the menu is open. Always kept from the chat: a click outside only closes the
+     * menu (a right click opens it again on the message under the mouse), so a click meant to close
+     * it never runs a text's command.
+     */
     private boolean menuClick(int button) {
         int i = menuItemAt(mouseX, mouseY);
         Object message = menuFor;
         menuFor = null;
         if (i < 0) {
-            return false;
+            if (button == 1) {
+                rightClick(mod.config());
+            }
+            return true;
         }
         if (button == 0) {
             if (menuItems[i] == MENU_COPY) {
@@ -276,6 +348,7 @@ final class ChatOverlay {
         } else if (ch >= ' ' && ch != 127 && ch != '§' && query.length() < 64) {
             query.append(ch);
         }
+        queryChanged();
         applyFilter();
     }
 
@@ -308,13 +381,7 @@ final class ChatOverlay {
         }
         ChatConfig c = mod.config();
         if (button == 1) {
-            Object message = Chat.hoveredMessage();
-            boolean mention = message instanceof Line l && l.mention;
-            if (message != null && (c.rightClickMenu || mention)) {
-                openMenu(message, c.rightClickMenu, mention);
-                return true;
-            }
-            return false;
+            return rightClick(c);
         }
         if (button != 0) {
             return false;
@@ -340,10 +407,22 @@ final class ChatOverlay {
         return false;
     }
 
+    /** A right click on the chat: the menu for the message under the mouse, if it has one. */
+    private boolean rightClick(ChatConfig c) {
+        Object message = Chat.hoveredMessage();
+        boolean mention = message instanceof Line l && l.mention;
+        if (message != null && (c.rightClickMenu || mention)) {
+            openMenu(message, c.rightClickMenu, mention);
+            return true;
+        }
+        return false;
+    }
+
     /** The chat closed: the search ends and the chat shows everything again. */
     void closed() {
         focused = false;
         query.setLength(0);
+        queryChanged();
         applyFilter();
         hovered = null;
         menuFor = null;

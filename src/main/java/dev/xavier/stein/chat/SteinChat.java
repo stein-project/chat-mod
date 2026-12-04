@@ -81,14 +81,28 @@ public final class SteinChat implements SteinMod {
     private boolean peeking;
     private boolean chatWasOpen;
 
-    /** The next chat line comes from the server (set by ChatReceived, read by ChatLineAdded). */
-    private boolean fromServer;
+    /**
+     * The last message the server sent to the chat (ChatReceived, after every other mod), and
+     * whether the line entering the chat now is that message (ChatLineAdded, before every other
+     * mod): a line is the server's only by identity, so a message another mod dropped never marks
+     * the next one.
+     */
+    private Object received;
+
+    private boolean lineFromServer;
+
+    /** The Tab list's nicks in lower case, made again at most once a tick. */
+    private final Set<String> online = new HashSet<>();
+
+    private long ticks;
+    private long onlineTick = -1;
 
     ChatConfig config() {
         return config.get();
     }
 
     void save() {
+        mentions.changed();
         config.save();
         Chat.setLimit(config().historyLimit);
     }
@@ -113,12 +127,23 @@ public final class SteinChat implements SteinMod {
         Events.on(ClientTick.End.class, e -> tick());
         Events.on(ServerJoined.class, e -> joined());
         // last of all listeners: a message another mod cancels never reaches it
-        Events.on(ChatReceived.class, Integer.MAX_VALUE, e -> fromServer = e.type() != 2);
+        Events.on(
+                ChatReceived.class,
+                Integer.MAX_VALUE,
+                e -> received = e.type() != 2 ? e.message() : null);
+        // first of all listeners: the line as the game hands it, before another mod changes it
+        Events.on(
+                ChatLineAdded.class,
+                Integer.MIN_VALUE,
+                e -> {
+                    lineFromServer = received != null && e.message() == received;
+                    received = null;
+                });
         Events.on(
                 ChatLineAdded.class,
                 e -> {
-                    boolean server = fromServer;
-                    fromServer = false;
+                    boolean server = lineFromServer;
+                    lineFromServer = false;
                     if (e.id() == 0) { // a message replaced in place (a status line) is left alone
                         e.message(line(e.message(), server));
                     }
@@ -179,12 +204,26 @@ public final class SteinChat implements SteinMod {
         }
         Chat.setFilter(
                 m ->
-                        !(hide && m instanceof Line l && l.fromServer)
+                        !(hide && m instanceof Line l && hidden(l))
                                 && (q.isEmpty()
                                         || ChatText.plain(m).toLowerCase(Locale.ROOT).contains(q)));
     }
 
+    /** Is the line the server's (no player wrote it)? Worked out now if it was not yet. */
+    private boolean hidden(Line l) {
+        if (l.unsorted) {
+            l.unsorted = false;
+            String plain = ChatText.plain(l.original);
+            String name = Account.name();
+            Author a = Author.of(l.original, plain, online(), name);
+            l.fromServer = !a.player() && !mentions.names(plain, a, name);
+        }
+        return l.fromServer;
+    }
+
     private void tick() {
+        ticks++;
+        received = null; // a message the game never added to the chat
         boolean inWorld = Entities.self() != null;
         boolean peek = inWorld && !Screens.isOpen() && held(peekKey.key());
         if (peek != peeking) {
@@ -204,9 +243,10 @@ public final class SteinChat implements SteinMod {
     }
 
     /**
-     * Is the key held right now? Read from the keyboard (or mouse) itself, not from the game's key
-     * state: the game lets go of a key's state on its own at times (focus changes, screens), and a
-     * held peek must not blink.
+     * Is the key held right now? The binding's current key (whatever the player set on the Controls
+     * screen) is read from the keyboard (or mouse) itself, not from the game's key state: the game
+     * lets go of a key's state on its own at times (focus changes, screens), and a held peek must
+     * not blink.
      */
     private static boolean held(int key) {
         if (key > 0) {
@@ -222,24 +262,37 @@ public final class SteinChat implements SteinMod {
         }
     }
 
-    /** A saved message coming back into the chat: shown as a new one would be. */
-    private Object restored(Object saved) {
+    /**
+     * A saved message coming back into the chat: shown as a new one would be (its time, its count),
+     * and hidden as the server's only if it was when it arrived. A message saved by an older
+     * version comes back as it was shown.
+     */
+    private Object restored(Object saved, long time, int count, boolean server, boolean legacy) {
         IChatComponent base = (IChatComponent) saved;
+        ChatConfig c = config();
         Line out = new Line(base);
-        out.appendSibling(config().removeSymbols ? Symbols.strip(base) : base);
-        String plain = ChatText.plain(base);
-        Author a = Author.of(base, plain, online());
-        out.fromServer = !a.player() && !mentions.names(plain, a, Account.name());
+        if (!legacy && c.timestamps && c.stampMode == ChatConfig.STAMP_ALWAYS) {
+            out.appendSibling(new ChatComponentText(Stamps.prefix(time, c)));
+        }
+        out.appendSibling(c.removeSymbols ? Symbols.strip(base) : base);
+        if (!legacy && count > 1) {
+            out.count = new ChatComponentText(Stacker.countText(count, c.stackStyle));
+            out.appendSibling(out.count);
+        }
+        out.fromServer = server;
         return out;
     }
 
-    /** The nicks in the Tab list, in lower case. */
-    private static Set<String> online() {
-        Set<String> out = new HashSet<>();
-        for (String n : Players.online()) {
-            out.add(n.toLowerCase(Locale.ROOT));
+    /** The nicks in the Tab list, in lower case (the same set all through a tick). */
+    private Set<String> online() {
+        if (onlineTick != ticks) {
+            onlineTick = ticks;
+            online.clear();
+            for (String n : Players.online()) {
+                online.add(n.toLowerCase(Locale.ROOT));
+            }
         }
-        return out;
+        return online;
     }
 
     /** This server's address, or the local world's folder. */
@@ -263,60 +316,54 @@ public final class SteinChat implements SteinMod {
         String key = ChatText.formatted(message);
         int count = c.stack ? stacker.arrive(key, now, c) : 1;
         Line out = new Line(message);
-        IChatComponent stamp = null;
         if (c.timestamps && c.stampMode == ChatConfig.STAMP_ALWAYS) {
-            stamp = new ChatComponentText(Stamps.prefix(now, c));
-            out.appendSibling(stamp);
+            out.appendSibling(new ChatComponentText(Stamps.prefix(now, c)));
         }
         out.appendSibling(c.removeSymbols ? Symbols.strip(message) : message);
         if (count > 1) {
             out.count = new ChatComponentText(Stacker.countText(count, c.stackStyle));
             out.appendSibling(out.count);
         }
-        String plain = ChatText.plain(message);
-        String name = Account.name();
-        Set<String> online = online();
-        Author author = Author.of(message, plain, online);
-        if (c.mentions && mentions.matches(plain, author, name, online, c, place())) {
-            out.mention = true;
-            Chat.setHighlight(out, 0x60000000 | (Colors.rgb(c.mentionColor) & 0xFFFFFF));
-            if (c.mentionSound && count == 1) {
-                Game.playSound(MENTION_SOUND, MENTION_PITCH);
-            }
+        if (c.mentions || c.hideServer || c.history) {
+            sort(out, message, server, count, c);
+        } else {
+            out.unsorted = server; // nothing needs it now: worked out if the filter asks
         }
-        // private messages count as a player's; the player's own name keeps a line in view
-        out.fromServer =
-                server && !author.player() && !out.mention && !mentions.names(plain, author, name);
         if (c.stack) {
             stacker.remember(key, out, now, count);
         }
         if (c.history) {
             history.record(
                     out,
-                    saved(out, stamp, message),
+                    message,
                     now,
+                    count,
+                    out.fromServer,
                     c.stack ? stacker.removed : null,
                     c.historyLimit);
         }
         return out;
     }
 
-    /** What the history saves for a line: as shown, but with the symbols. */
-    private static IChatComponent saved(Line line, IChatComponent stamp, IChatComponent message) {
-        for (IChatComponent part : line.getSiblings()) {
-            if (part == message) {
-                return line; // the message itself is shown: nothing was left out
+    /** Who wrote the line: its mention highlight and whether it is the server's. */
+    private void sort(Line out, IChatComponent message, boolean server, int count, ChatConfig c) {
+        String plain = ChatText.plain(message);
+        String name = Account.name();
+        Set<String> online = online();
+        Author author = Author.of(message, plain, online, name);
+        if (c.mentions && mentions.matches(plain, author, name, online, c)) {
+            out.shape = Mentions.shape(plain, name, author.nick, online);
+            if (!Mentions.learned(c, place(), out.shape)) {
+                out.mention = true;
+                Chat.setHighlight(out, 0x60000000 | (Colors.rgb(c.mentionColor) & 0xFFFFFF));
+                if (c.mentionSound && count == 1) {
+                    Game.playSound(MENTION_SOUND, MENTION_PITCH);
+                }
             }
         }
-        IChatComponent out = new ChatComponentText("");
-        if (stamp != null) {
-            out.appendSibling(stamp.createCopy());
-        }
-        out.appendSibling(message.createCopy());
-        if (line.count != null) {
-            out.appendSibling(line.count.createCopy());
-        }
-        return out;
+        // private messages count as a player's; the player's own name keeps a line in view
+        out.fromServer =
+                server && !author.player() && !out.mention && !mentions.names(plain, author, name);
     }
 
     /** The menu's "Copy": the message as it came, without colors (no time, no count). */
@@ -328,10 +375,14 @@ public final class SteinChat implements SteinMod {
 
     /** The menu's "Not a mention": the highlight goes, and lines of its shape are ignored here. */
     void notMention(Line line) {
-        String plain = ChatText.plain(line.original);
-        Set<String> online = online();
-        Author author = Author.of(line.original, plain, online);
-        Mentions.learn(config(), place(), plain, Account.name(), author.nick, online);
+        String shape = line.shape;
+        if (shape == null) { // not worked out when it arrived (mentions were off)
+            String plain = ChatText.plain(line.original);
+            String name = Account.name();
+            Author author = Author.of(line.original, plain, online(), name);
+            shape = Mentions.shape(plain, name, author.nick, online());
+        }
+        Mentions.learn(config(), place(), shape);
         save();
         line.mention = false;
         Chat.setHighlight(line, 0);
