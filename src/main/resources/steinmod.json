@@ -3,8 +3,11 @@
   "name": "Chat",
   "version": "0.1.0",
   "author": "X4vieer",
-  "description": "A better chat on any server: repeated messages stacked, each server's chat kept across sessions, timestamps, safe clicks, Shift+Enter, copy and search, a key to peek at the chat, and mentions. Your messages never leave your computer.",
+  "description": "A better chat on any server: repeated messages stacked, each server's chat kept across sessions, timestamps, safe clicks, Shift+Enter, copy and search, a right-click menu, a key to peek at the chat, mentions that tell the author from the message, symbols left out and server messages hidden if you want. Your messages never leave your computer.",
   "entry": "dev.xavier.stein.chat.SteinChat",
-  "loader": "0.1.36",
+  "loader": "0.2.0",
+  "mixins": [
+    "steinchat.mixins.json"
+  ],
   "source": "https://github.com/Stein-Project/chat/releases/latest/download/steinmods.json"
 }

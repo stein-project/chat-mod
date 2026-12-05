@@ -86,7 +86,9 @@ final class ChatPage {
                         .visibleWhen(() -> c.stack));
 
         page.section(Lang.tr("steinchat.section.history"));
-        page.option(toggle(mod, "steinchat.history", () -> c.history, v -> c.history = v));
+        page.option(
+                toggle(mod, "steinchat.history", () -> c.history, v -> c.history = v)
+                        .describe(Lang.tr("steinchat.history.about")));
         page.option(
                 Option.toggle(
                                 INDENT + Lang.tr("steinchat.sessionDivider"),
@@ -147,12 +149,40 @@ final class ChatPage {
 
         page.section(Lang.tr("steinchat.section.open"));
         page.option(toggle(mod, "steinchat.safeClicks", () -> c.safeClicks, v -> c.safeClicks = v));
-        page.option(toggle(mod, "steinchat.clickHint", () -> c.clickHint, v -> c.clickHint = v));
+        page.option(
+                toggle(mod, "steinchat.clickHint", () -> c.clickHint, v -> c.clickHint = v)
+                        .describe(Lang.tr("steinchat.clickHint.about")));
         page.option(toggle(mod, "steinchat.shiftEnter", () -> c.shiftEnter, v -> c.shiftEnter = v));
         page.option(toggle(mod, "steinchat.copyButton", () -> c.copyButton, v -> c.copyButton = v));
         page.option(toggle(mod, "steinchat.search", () -> c.search, v -> c.search = v));
         page.option(
+                toggle(
+                                mod,
+                                "steinchat.rightClickMenu",
+                                () -> c.rightClickMenu,
+                                v -> c.rightClickMenu = v)
+                        .describe(Lang.tr("steinchat.rightClickMenu.about")));
+        page.option(
                 Option.key(Lang.tr("key.steinchat.peek"), mod.peekKey::key, mod.peekKey::setKey));
+
+        page.section(Lang.tr("steinchat.section.shown"));
+        page.option(
+                toggle(
+                                mod,
+                                "steinchat.removeSymbols",
+                                () -> c.removeSymbols,
+                                v -> c.removeSymbols = v)
+                        .describe(Lang.tr("steinchat.removeSymbols.about")));
+        page.option(
+                toggle(
+                                mod,
+                                "steinchat.hideServer",
+                                () -> c.hideServer,
+                                v -> {
+                                    c.hideServer = v;
+                                    mod.filter();
+                                })
+                        .describe(Lang.tr("steinchat.hideServer.about")));
 
         page.section(Lang.tr("steinchat.section.mentions"));
         page.option(toggle(mod, "steinchat.mentions", () -> c.mentions, v -> c.mentions = v));
@@ -164,6 +194,16 @@ final class ChatPage {
                                     c.mentionName = v;
                                     mod.save();
                                 })
+                        .visibleWhen(() -> c.mentions));
+        page.option(
+                Option.toggle(
+                                INDENT + Lang.tr("steinchat.mentionServer"),
+                                () -> c.mentionServer,
+                                v -> {
+                                    c.mentionServer = v;
+                                    mod.save();
+                                })
+                        .describe(Lang.tr("steinchat.mentionServer.about"))
                         .visibleWhen(() -> c.mentions));
         page.option(
                 Option.toggle(
@@ -201,6 +241,15 @@ final class ChatPage {
                 },
                 Lang.tr("steinchat.words.none"),
                 true);
+        page.option(
+                Option.action(
+                                Lang.tr("steinchat.notMentions"),
+                                () -> Lang.tr("steinchat.notMentions.forget", learned(c)),
+                                () -> {
+                                    c.notMentions.clear();
+                                    mod.save();
+                                })
+                        .visibleWhen(() -> learned(c) > 0));
 
         page.restore(
                 () -> {
@@ -226,9 +275,25 @@ final class ChatPage {
                     c.mentionRegex = d.mentionRegex;
                     c.mentionSound = d.mentionSound;
                     c.mentionColor = d.mentionColor;
+                    c.mentionServer = d.mentionServer;
+                    c.rightClickMenu = d.rightClickMenu;
+                    c.removeSymbols = d.removeSymbols;
+                    c.hideServer = d.hideServer;
+                    // the words and the lines marked "not a mention" are the player's data, not
+                    // options: they have their own buttons
                     mod.save();
+                    mod.filter();
                     mod.peekKey.setKey(Keys.KEY_NONE);
                 });
+    }
+
+    /** How many lines were marked "not a mention", on every server. */
+    private static int learned(ChatConfig c) {
+        int n = 0;
+        for (List<String> shapes : c.notMentions.values()) {
+            n += shapes.size();
+        }
+        return n;
     }
 
     /** The mention words, the invalid patterns marked in red. */

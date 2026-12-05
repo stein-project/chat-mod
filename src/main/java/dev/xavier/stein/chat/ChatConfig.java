@@ -9,12 +9,15 @@
 package dev.xavier.stein.chat;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Chat's settings, {@code config/steinchat.json}. The field names are the file's keys: they never
- * change (a new option is a new field). Everything starts as the game's chat: each feature is
- * turned on by the player.
+ * change (a new option is a new field). The big features start off (each is turned on by the
+ * player); the small conveniences of the open chat start on. A changed default reaches only new
+ * files: a value already saved stays.
  */
 final class ChatConfig {
 
@@ -48,7 +51,7 @@ final class ChatConfig {
     int stackSeconds = 60;
 
     /** Only a repeat right after the same message is stacked. */
-    boolean stackConsecutive = false;
+    boolean stackConsecutive = true;
 
     /** One of the COUNT_ constants. */
     int stackStyle = COUNT_PARENS;
@@ -88,15 +91,32 @@ final class ChatConfig {
     boolean clickHint = false;
 
     /** Shift+Enter sends and keeps the chat open. */
-    boolean shiftEnter = false;
+    boolean shiftEnter = true;
 
     // ---- per-message actions ----
 
     /** A copy button at the end of the message under the mouse. */
-    boolean copyButton = false;
+    boolean copyButton = true;
 
     /** A search field in the open chat (also Ctrl+F). */
-    boolean search = false;
+    boolean search = true;
+
+    /** A right click on a message opens a small menu: copy it, or say it is not a mention. */
+    boolean rightClickMenu = true;
+
+    // ---- what the chat shows ----
+
+    /**
+     * Symbols and icons (stars, swords, emoji) left out of the messages shown; copying and the
+     * saved history keep the original text.
+     */
+    boolean removeSymbols = false;
+
+    /**
+     * Messages that are not from a player (server notices, queues, kills) are hidden. Private
+     * messages, mentions and the game's own lines always show.
+     */
+    boolean hideServer = false;
 
     // ---- mentions ----
 
@@ -104,6 +124,19 @@ final class ChatConfig {
 
     /** Your own name counts as a mention. */
     boolean mentionName = true;
+
+    /**
+     * Server messages (no player wrote them: queues, kills, joins) can be mentions too. Off, only
+     * what a player wrote counts, and only in the message itself, never in the author's name.
+     */
+    boolean mentionServer = false;
+
+    /**
+     * Lines the player said are not mentions, per server (its address, or "world-" and the world's
+     * folder): the line's shape, with names as {@code *} and numbers as {@code #}. In the order
+     * they were last learned from; only the last {@link Mentions#SERVERS} are kept.
+     */
+    Map<String, List<String>> notMentions = new LinkedHashMap<>();
 
     /** More words (or patterns, with {@link #mentionRegex}) that count as a mention. */
     List<String> mentionWords = new ArrayList<>();
@@ -129,6 +162,9 @@ final class ChatConfig {
         if (mentionWords == null) {
             mentionWords = new ArrayList<>();
         }
+        notMentions =
+                notMentions == null ? new LinkedHashMap<>() : new LinkedHashMap<>(notMentions);
+        notMentions.values().removeIf(l -> l == null);
         if (mentionColor == null || mentionColor.length() != 1) {
             mentionColor = "e";
         }
